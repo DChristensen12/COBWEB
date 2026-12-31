@@ -1,6 +1,6 @@
 SYSTEMS = hubbard modes
 MOLECULES = h4 lih h2o h6
-VIBRATIONS = water formic_acid
+VIBRATIONS = water formic_acid acetic_acid chloroacetic_acid
 
 hamiltonians:
 	for s in $(SYSTEMS); do python src/hamiltonians.py -s $$s; done
