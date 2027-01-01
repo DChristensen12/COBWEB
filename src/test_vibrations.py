@@ -9,9 +9,11 @@ from hamiltonians import dvr_kinetic
 from vibrations import (
     EXPERIMENT,
     HARTREE_TO_CM,
+    LEFT_OUT,
     METHOD,
     VIBRATIONS,
     converged_quanta,
+    drop_lowest,
     equilibrium,
     fundamentals,
     ho_q_matrix,
@@ -29,6 +31,28 @@ def water():
     return quartic_force_field("water")
 
 
+def dihedral(a, b, c, d):
+    """Angle in degrees between the planes through a, b, c and through b, c, d"""
+
+    b0, b1, b2 = a - b, c - b, d - c
+    b1 = b1 / np.linalg.norm(b1)
+    v, w = b0 - b0 @ b1 * b1, b2 - b2 @ b1 * b1
+    return np.degrees(np.arctan2(np.cross(b1, v) @ w, v @ w))
+
+
+def carboxyl(mol):
+    """Carboxyl carbon, carbonyl oxygen, hydroxyl oxygen and hydroxyl hydrogen, in angstrom"""
+
+    xyz = mol.atom_coords(unit="Angstrom")
+    el = np.array(mol.elements)
+    oxygens = xyz[el == "O"]
+    # The carboxyl carbon is the one sitting between the two oxygens
+    c = min(xyz[el == "C"], key=lambda p: np.linalg.norm(oxygens - p, axis=1).sum())
+    carbonyl, hydroxyl = sorted(oxygens, key=lambda o: np.linalg.norm(o - c))
+    h = min(xyz[el == "H"], key=lambda p: np.linalg.norm(p - hydroxyl))
+    return c, carbonyl, hydroxyl, h
+
+
 def test_ho_q_matrix():
 
     # In the harmonic oscillator, <n|q^2|n> = n + 1/2
@@ -38,7 +62,7 @@ def test_ho_q_matrix():
 
 def test_vci_basis_size():
 
-    for n_modes, max_quanta in [(3, 6), (9, 4)]:
+    for n_modes, max_quanta in [(3, 6), (9, 4), (17, 4)]:
         assert len(vci_basis(n_modes, max_quanta)) == comb(
             n_modes + max_quanta, max_quanta
         )
@@ -104,23 +128,72 @@ def test_formic_acid_is_set_up():
 
     # The geometry should be the trans conformer, with the hydroxyl hydrogen on
     # the same side as the carbonyl oxygen, a dihedral near zero
-    xyz = mol.atom_coords()
-    el = np.array(mol.elements)
-    c = xyz[el == "C"][0]
-    oxygens = xyz[el == "O"]
-    carbonyl, hydroxyl = sorted(oxygens, key=lambda o: np.linalg.norm(o - c))
-    h = min(xyz[el == "H"], key=lambda p: np.linalg.norm(p - hydroxyl))
-    b0, b1, b2 = carbonyl - c, hydroxyl - c, h - hydroxyl
-    b1 = b1 / np.linalg.norm(b1)
-    v, w = b0 - b0 @ b1 * b1, b2 - b2 @ b1 * b1
-    dihedral = np.degrees(np.arctan2(np.cross(b1, v) @ w, v @ w))
+    c, carbonyl, hydroxyl, h = carboxyl(mol)
     assert (
-        abs(dihedral) < 30
+        abs(dihedral(carbonyl, c, hydroxyl, h)) < 30
     ), "use the trans conformer, O-H hydrogen next to the C=O oxygen"
 
     measured = EXPERIMENT["formic_acid"]
     assert len(measured) == 9 and list(measured) == sorted(measured)
     assert any(abs(m - 1306) < 5 for m in measured), "the O-H bend sits at 1306 cm-1"
+
+
+# The logo molecule is R-CH2-COOH, and these are its R = H and R = Cl versions.
+# Each has 18 modes with the torsion left out of the VCI, so acetic acid lists the
+# other 17. Only 10 of chloroacetic acid's have been measured
+@pytest.mark.parametrize(
+    "name, r, n_measured", [("acetic_acid", "H", 17), ("chloroacetic_acid", "Cl", 10)]
+)
+def test_logo_acid_is_set_up(name, r, n_measured):
+
+    assert name in VIBRATIONS, f"add {name} to VIBRATIONS in vibrations.py"
+    mol = gto.M(atom=VIBRATIONS[name], basis=METHOD["basis"], verbose=0)
+    assert sorted(mol.elements) == sorted(["C", "C", "O", "O", "H", "H", "H", r])
+
+    # Same trans carboxyl group as formic acid
+    c, carbonyl, hydroxyl, h = carboxyl(mol)
+    assert (
+        abs(dihedral(carbonyl, c, hydroxyl, h)) < 30
+    ), "use the trans conformer, O-H hydrogen next to the C=O oxygen"
+
+    # R sits in the carboxyl plane, eclipsing the C=O. For acetic acid R is one of
+    # the three methyl hydrogens, and the other two sit above and below the plane
+    xyz = mol.atom_coords(unit="Angstrom")
+    el = np.array(mol.elements)
+    alpha = max(xyz[el == "C"], key=lambda p: np.linalg.norm(p - c))
+    bonded = [p for p, e in zip(xyz, el) if e == r and np.linalg.norm(p - alpha) < 2.0]
+    assert len(bonded) == (3 if r == "H" else 1)
+    assert (
+        min(abs(dihedral(carbonyl, c, alpha, p)) for p in bonded) < 30
+    ), "put R in the plane, on the same side as the C=O oxygen"
+
+    measured = EXPERIMENT[name]
+    assert len(measured) == n_measured and list(measured) == sorted(measured)
+    assert n_measured <= 3 * mol.natm - 6 - LEFT_OUT[name]
+    assert any(1750 < m < 1850 for m in measured), "the C=O stretch sits near 1800 cm-1"
+
+
+def test_dropping_an_uncoupled_mode():
+
+    # A mode with no couplings adds its own quanta and nothing else, so leaving it
+    # out should not move the other fundamentals at all
+    rng = np.random.default_rng(0)
+    omega = np.array([1200.0, 60.0, 1700.0, 3100.0])
+    phi3 = rng.normal(0, 30, (4,) * 3)
+    phi4 = np.abs(rng.normal(0, 10, (4,) * 4))
+    for phi in (phi3, phi4):
+        idx = np.indices(phi.shape).reshape(phi.ndim, -1).T
+        for i in idx:
+            phi[tuple(i)] = phi[tuple(sorted(i))]  # symmetric in every index
+        phi[np.any(np.indices(phi.shape) == 1, axis=0)] = 0.0  # mode 1 is uncoupled
+
+    small = drop_lowest(omega, phi3, phi4, 1)
+    assert np.array_equal(small[0], [1200.0, 1700.0, 3100.0])
+
+    H, labels = vci_hamiltonian(omega, phi3, phi4, 4)
+    nu = fundamentals(*eigh(H), labels)
+    H, labels = vci_hamiltonian(*small, 4)
+    assert np.allclose(fundamentals(*eigh(H), labels), nu[[0, 2, 3]], atol=1e-8)
 
 
 def test_vci_harmonic_limit():

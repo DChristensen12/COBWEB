@@ -25,7 +25,7 @@ The pipeline runs from a geometry or a model system to a scored comparison. Each
 |---|---|---|
 | Builds the two model systems, a Hubbard chain and three coupled Morse modes | `src/hamiltonians.py` | `make hamiltonians` |
 | Builds the full CI Hamiltonian of a small molecule from PySCF integrals, one row per determinant | `src/molecules.py` | `make molecules` |
-| Computes a quartic force field at B3LYP/6-31+G(d,p), builds the vibrational CI (VCI) Hamiltonian, and prints its fundamentals next to measured gas-phase values | `src/vibrations.py` | `make vibrations` |
+| Computes a quartic force field at B3LYP/6-31+G(d,p), builds the vibrational CI (VCI) Hamiltonian, and prints its fundamentals next to measured values | `src/vibrations.py` | `make vibrations` |
 | Builds a local unitary cluster Jastrow (LUCJ) circuit with coupled cluster singles and doubles (CCSD) parameters, for a square or heavy-hex qubit layout, and saves the state it prepares | `src/circuits.py` | `make circuits`, `make circuits-heavy-hex` |
 | Runs the heavy-hex circuit in Qiskit Aer with FakeKingston, a stored snapshot of the error rates of IBM's ibm_kingston processor that ships with qiskit-ibm-runtime, or submits it to IBM quantum hardware | `src/hardware.py` | `make hardware-fake` |
 | Runs the heavy-hex circuits in Qiskit Aer with FakeKingston's error rates scaled by a common factor | `src/noise_sweep.py` | `python src/noise_sweep.py` |
@@ -35,7 +35,9 @@ The selection engine is `src/utils.py`. Its only inputs are a matrix and a label
 
 ## Systems
 
-The comparison currently covers two model systems and six molecular ones. New molecules go in `MOLECULES` in `src/molecules.py`, and new vibrational systems in `VIBRATIONS` and `MAX_QUANTA` in `src/vibrations.py`.
+The comparison currently covers two model systems and eight molecular ones. New molecules go in `MOLECULES` in `src/molecules.py`, and new vibrational systems in `VIBRATIONS` and `MAX_QUANTA` in `src/vibrations.py`. A torsion that the quartic force field cannot describe goes in `LEFT_OUT`, which keeps it out of the VCI.
+
+Acetic acid and chloroacetic acid are two versions of the molecule in our logo, R-CH2-COOH, with R = H and R = Cl. In both, the torsion of the CH2R group is left out, so 17 of the 18 modes go into the VCI.
 
 | System | Side | Built from | Configurations |
 |---|---|---|---|
@@ -47,6 +49,8 @@ The comparison currently covers two model systems and six molecular ones. New mo
 | stretched H6 | electrons | PySCF, STO-3G, atoms 1.5 angstrom apart | 400 |
 | water | vibrations | quartic force field, 3 modes, up to 6 quanta | 84 |
 | formic acid | vibrations | quartic force field, 9 modes, up to 4 quanta | 715 |
+| acetic acid | vibrations | quartic force field, 17 modes, up to 4 quanta | 5985 |
+| chloroacetic acid | vibrations | quartic force field, 17 modes, up to 4 quanta | 5985 |
 
 ## Getting started
 
@@ -59,7 +63,7 @@ python src/noise_sweep.py
 make test
 ```
 
-We run it on Python 3.12. `results/` is not tracked, so on a fresh clone these commands build every result. The first `make compare-real` takes the longest, mostly for formic acid's force field and the noisy simulator. After that, each script reuses saved results unless you pass `--overwrite`. Results are saved as `.npz` files in `results/`, and figures as SVG in `figures/`. `make test` runs 42 tests, including each molecule's matrix against PySCF's own full CI solver.
+We run it on Python 3.12. `results/` is not tracked, so on a fresh clone these commands build every result. The first `make compare-real` takes the longest, mostly for acetic and chloroacetic acid. On 6 CPU cores, each of their force fields took about 2 hours and each of their comparisons about 5.5 hours, because perturbation theory grows the subspace all the way to 5985 configurations. After that, each script reuses saved results unless you pass `--overwrite`. Results are saved as `.npz` files in `results/`, and figures as SVG in `figures/`. `make test` runs 45 tests, including each molecule's matrix against PySCF's own full CI solver.
 
 The engine runs on any saved Hamiltonian. From `src/`, this grows a subspace for stretched H6 by perturbation theory and prints its error against full CI, in hartree:
 
@@ -97,7 +101,7 @@ Each tutorial covers one stage of the project, in the order it was built, and bu
 
 ## Where it stands
 
-We ran the comparison on every system above. LUCJ circuit sampling never gave a smaller energy error than perturbation theory on any of the four molecules. On formic acid, sampling from the exact state gave a smaller error at 2 of 18 sizes on the fundamentals and at none of 18 on the zero-point energy. The Morse modes were the only system on which sampling was more accurate at most sizes (11 of 15). No circuit has been run on quantum hardware yet. Tutorial 7 has the full analysis and lists the next steps: optimized circuit parameters, configuration recovery, a run on ibm_kingston, a circuit for vibrations and larger systems.
+We ran the comparison on every system above. LUCJ circuit sampling never gave a smaller energy error than perturbation theory on any of the four molecules. On formic acid, sampling from the exact state gave a smaller error at 2 of 18 sizes on the fundamentals and at none of 18 on the zero-point energy. On acetic acid it gave a smaller error at none of 14 sizes on the fundamentals and at 1 of 19 on the zero-point energy, and on chloroacetic acid at none of 15 and at 2 of 19. The Morse modes were the only system on which sampling was more accurate at most sizes (11 of 15). No circuit has been run on quantum hardware yet. Tutorial 7 has the full analysis for every system except the two logo acids, and lists the next steps: optimized circuit parameters, configuration recovery, a run on ibm_kingston, a circuit for vibrations and larger systems.
 
 ## Paper and poster
 

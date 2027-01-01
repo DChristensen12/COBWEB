@@ -19,16 +19,42 @@ VIBRATIONS = {
     "water": "O 0 0 0.117; H 0 0.757 -0.467; H 0 -0.757 -0.467",
     # Trans conformer, with the hydroxyl hydrogen on the carbonyl side
     "formic_acid": "C 0 0 0; O 0 -1.064 0.554; O 0 1.189 0.619; H 0 0 -1.100; H 0 1.012 1.573",
+    # The two R-CH2-COOH acids from the logo, R = H and R = Cl. Both start from the
+    # same trans carboxyl group as formic acid. Acetic acid has one methyl hydrogen
+    # in the plane, eclipsing the C=O
+    "acetic_acid": "C 0 0 0; O 0.711 0.979 0; O 0.487 -1.270 0; H 1.453 -1.185 0; "
+    "C -1.500 0 0; H -1.873 1.024 0; H -1.873 -0.512 0.887; H -1.873 -0.512 -0.887",
+    # Chloroacetic acid puts the chlorine where that hydrogen was, in the plane and
+    # eclipsing the C=O, the cis-syn conformer the gas-phase studies find lowest
+    "chloroacetic_acid": "C 0 0 0; O 0.711 0.979 0; O 0.487 -1.270 0; H 1.453 -1.185 0; "
+    "C -1.500 0 0; Cl -2.181 1.644 0; H -1.864 -0.514 0.890; H -1.864 -0.514 -0.890",
 }
 
 # VCI basis size per molecule. Formic acid stops at 4 because its quartic force
 # field has a hole: the torsion couples so strongly to the O-H stretch that the
 # potential turns negative at q of about 2.5, where B3LYP is still about 6600 cm-1
 # above the minimum.
-# Bigger bases reach into it, and the fundamentals stop converging
-MAX_QUANTA = {"water": 6, "formic_acid": 4}
+# Bigger bases reach into it, and the fundamentals stop converging.
+# The two logo acids also use 4. Their fundamentals still move by about 100 to
+# 200 cm-1 going from 3 to 4 quanta, as formic acid's do, so 4 is the same
+# compromise and not a converged answer
+MAX_QUANTA = {"water": 6, "formic_acid": 4, "acetic_acid": 4, "chloroacetic_acid": 4}
 
-# Measured gas-phase fundamentals in cm-1, lowest to highest
+# Lowest modes left out of the VCI. For both acids that is the torsion of the
+# whole CH2R group. Straight-line normal coordinates cannot follow a rotation, so
+# the quartic force field blows up along it. Acetic acid's 71 cm-1 methyl torsion
+# has a quartic constant of about 45600 cm-1, and with it in, VCI fundamentals come
+# out hundreds to thousands of cm-1 off. Chloroacetic acid's 51 cm-1 CH2Cl torsion
+# is milder, but it still pushes its own fundamental to about 220 cm-1, against
+# about 62 from the microwave spectrum.
+# Nejad and Crittenden, Phys. Chem. Chem. Phys. 22, 20588 (2020),
+# https://doi.org/10.1039/D0CP03515G, tested this on 19 four-atom molecules and
+# found that dropping the mode from the force field entirely works best. It costs
+# up to about 15 cm-1 in the stretches it couples to and about 5 cm-1 elsewhere.
+# The saved force field keeps every mode, and only the VCI leaves these out
+LEFT_OUT = {"acetic_acid": 1, "chloroacetic_acid": 1}
+
+# Measured fundamentals in cm-1, lowest to highest, gas phase unless noted
 EXPERIMENT = {
     "water": [1595, 3657, 3756],
     # Trans-HCOOH, from Table I of Nejad and Sibert, J. Chem. Phys. 154, 064301
@@ -43,6 +69,49 @@ EXPERIMENT = {
         1776.83,
         2942.06,
         3570.5,
+    ],
+    # Trans-CH3COOH, from the gas-phase jet and cell spectra of Goubet et al., Phys.
+    # Chem. Chem. Phys. 17, 7477 (2015), https://doi.org/10.1039/C4CP05684A, as
+    # listed in Table S21 of Käser et al., arXiv:2103.05491. The methyl torsion is
+    # in LEFT_OUT, so it is not listed. The two methyl bends are not resolved,
+    # which is why 1430 shows up twice
+    "acetic_acid": [
+        424.0,
+        534.5,
+        581.5,
+        642.0,
+        847.0,
+        991.0,
+        1049.0,
+        1184.0,
+        1266.0,
+        1384.5,
+        1430.0,
+        1430.0,
+        1792.0,
+        2944.0,
+        2996.0,
+        3051.0,
+        3585.5,
+    ],
+    # Cis-syn ClCH2COOH. We could not find a full gas-phase set, so these are the
+    # 10 bands Nieminen, Pettersson and Räsänen, J. Phys. Chem. 97, 10925 (1993)
+    # measured in an argon matrix, as adopted by the NIST-JANAF tables, Dorofeeva
+    # et al., J. Phys. Chem. Ref. Data 30, 475 (2001). Those tables fill in the other
+    # 8 modes from ab initio and microwave estimates, which we leave out rather than
+    # mix in. The matrix shifts bands a little from the gas phase, so these are only
+    # a rough check
+    "chloroacetic_acid": [
+        492.0,
+        611.0,
+        792.0,
+        891.0,
+        929.0,
+        1111.0,
+        1354.0,
+        1428.0,
+        1806.0,
+        3566.0,
     ],
 }
 
@@ -132,6 +201,19 @@ def quartic_force_field(name: str, step: float = 0.025):
             phi4[perm] = np.mean(values)
 
     return omega * HARTREE_TO_CM, phi3 * HARTREE_TO_CM, phi4 * HARTREE_TO_CM
+
+
+def drop_lowest(omega, phi3, phi4, n: int):
+    """The same force field without its n lowest-frequency modes"""
+
+    # Dropping the mode after the normal mode transformation, the V_drop model of
+    # Nejad and Crittenden, so every other constant stays as computed
+    keep = np.sort(np.argsort(omega)[n:])
+    return (
+        omega[keep],
+        phi3[np.ix_(keep, keep, keep)],
+        phi4[np.ix_(keep, keep, keep, keep)],
+    )
 
 
 def ho_q_matrix(size: int) -> np.ndarray:
@@ -235,6 +317,10 @@ def main(results_dir: str, molecule: str, max_quanta: int, overwrite: bool):
         np.savez(ff_path, omega=omega, phi3=phi3, phi4=phi4)
     ff = np.load(ff_path)
     omega, phi3, phi4 = ff["omega"], ff["phi3"], ff["phi4"]
+    n_drop = LEFT_OUT.get(molecule, 0)
+    if n_drop:
+        print(f"{molecule}: leaving out {np.round(np.sort(omega)[:n_drop])} cm-1")
+    omega, phi3, phi4 = drop_lowest(omega, phi3, phi4, n_drop)
 
     H, labels = vci_hamiltonian(omega, phi3, phi4, max_quanta)
     assert np.allclose(H, H.T), "hamiltonian is not symmetric"
@@ -245,7 +331,12 @@ def main(results_dir: str, molecule: str, max_quanta: int, overwrite: bool):
     print(f"Harmonic     {np.round(np.sort(omega))}")
     print(f"Fundamentals {np.round(np.sort(nu))}")
     if molecule in EXPERIMENT:
-        print(f"Measured     {np.array(EXPERIMENT[molecule])}")
+        measured = np.array(EXPERIMENT[molecule])
+        print(f"Measured     {measured}")
+        if len(measured) < len(nu):
+            print(
+                f"Only {len(measured)} of {len(nu)} modes are measured, so the rows do not line up"
+            )
 
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     np.savez(
